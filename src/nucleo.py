@@ -239,8 +239,8 @@ def ler_feed(dados, topico='', agora=None):
                 c['imagem'] = c['imagem'] or f.get('url')
             elif n == 'enclosure' and (f.get('type') or '').startswith('image') and f.get('url'):
                 c['imagem'] = c['imagem'] or f.get('url')
-        if not c['titulo'] or not c['link']:
-            continue
+        if not c['titulo'] or not c['link'] or re.match(r'assista (aos|ao|à)\b', c['titulo'], re.I):
+            continue   # sem link ou chamada de vídeo ("Assista aos telejornais..."), não é matéria
         link = link_real(c['link'])
         if not c['imagem']:
             achou = re.search(r'<img[^>]+src=["\']([^"\']+)', c['resumo'])

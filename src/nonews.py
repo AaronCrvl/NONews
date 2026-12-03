@@ -11,7 +11,13 @@ import subprocess
 import sys
 import time
 
-os.environ.setdefault('GSK_RENDERER', 'cairo')   # medido no Sense8: ~1/3 da CPU e ~20 MiB a menos que o GL
+os.environ.setdefault('GSK_RENDERER', 'cairo')
+try:   # glibc: cada thread ganharia uma arena própria e a memória das imagens decodificadas não voltaria (medido: +90 MiB)
+    import ctypes
+    LIBC = ctypes.CDLL('libc.so.6')
+    LIBC.mallopt(-8, 2)   # M_ARENA_MAX
+except (OSError, AttributeError):
+    LIBC = None   # medido no Sense8: ~1/3 da CPU e ~20 MiB a menos que o GL
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
@@ -26,7 +32,7 @@ GLib.set_prgname(APP_ID)              # WM_CLASS igual ao .desktop: um ícone s�
 GLib.set_application_name('NONews')
 VERSAO = '1.0'
 PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pagina.py')
-MAX_MINIATURAS = 120     # texturas guardadas na memória (~3 MB)
+MEMORIA_IMAGENS = 16 * 1024 * 1024   # orçamento das miniaturas e capas na memória (medido: capas sem teto passavam de 130 MiB)
 MAX_ARTIGOS = 20         # matérias já extraídas, para voltar sem baixar de novo
 MAX_TUDO = 200
 LIMITE_IMAGEM = 4_000_000
@@ -42,7 +48,7 @@ FONTES = {'serifa': ('Serifa', '"Noto Serif", "DejaVu Serif", Georgia, serif'),
 LARGURAS = {'estreita': ('Estreita', 600), 'media': ('Média', 720), 'larga': ('Larga', 880)}
 INTERVALOS = [(0, 'Só manual'), (15, 'A cada 15 min'), (30, 'A cada 30 min'), (60, 'A cada hora')]
 TUDO, SALVOS, BUSCA, SEMANA, HISTORICO = 'tudo', 'salvos', 'busca', 'semana', 'historico'
-CAPA = (400, 190)        # imagem grande da prévia no modo cartões
+CAPA = (360, 150)        # imagem grande da prévia no modo cartões (o tamanho em que ela aparece)
 GALERIA = 1600           # largura das imagens na galeria
 MAX_ALERTAS = 3          # notificações por atualização
 VISUAIS = {'cartoes': 'Cartões com imagem', 'lista': 'Lista compacta'}
@@ -93,6 +99,8 @@ class Imagens:
     def __init__(self, pasta):
         self.pasta = pasta
         self.memoria = collections.OrderedDict()
+        self.bytes = 0
+        self.aparar = 0
         self.pedidos = {}   # chave -> [callbacks] enquanto baixa
         self.executor = concurrent.futures.ThreadPoolExecutor(4, thread_name_prefix='imagem')
 
@@ -135,10 +143,19 @@ class Imagens:
         textura = Gdk.Texture.new_for_pixbuf(pixbuf) if pixbuf else None
         if textura and chave[2]:   # só as miniaturas ficam na memória; as do leitor vão embora com a matéria
             self.memoria[chave] = textura
-            while len(self.memoria) > MAX_MINIATURAS:
-                self.memoria.popitem(last=False)
+            self.bytes += textura.get_width() * textura.get_height() * 4
+            while self.bytes > MEMORIA_IMAGENS and len(self.memoria) > 1:
+                _, velha = self.memoria.popitem(last=False)
+                self.bytes -= velha.get_width() * velha.get_height() * 4
         for pronto in self.pedidos.pop(chave, []):
             pronto(textura)
+        if not self.pedidos and LIBC and not self.aparar:   # leva de imagens acabou: devolve a sobra ao sistema
+            self.aparar = GLib.timeout_add(1500, self._aparar)
+        return False
+
+    def _aparar(self):
+        self.aparar = 0
+        LIBC.malloc_trim(0)
         return False
 
 

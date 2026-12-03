@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="fundo" cx="0.35" cy="0.2" r="1">
+      <stop offset="0" stop-color="#2c2c2c"/>
+      <stop offset="0.6" stop-color="#0e0e0e"/>
+      <stop offset="1" stop-color="#000"/>
+    </radialGradient>
+    <filter id="brilho" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#fundo)"/>
+  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="27.25" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <!-- o jornal em traço, como o "8" do Sense8: folha, manchete, foto e linhas de texto -->
+  <g id="jornal" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 34 h52 v54 a6 6 0 0 0 6 6 h-52 a6 6 0 0 1 -6 -6 z" stroke-width="6"/>
+    <path d="M82 50 h10 v38 a6 6 0 0 1 -12 0" stroke-width="6"/>
+    <line x1="40" y1="47" x2="72" y2="47" stroke-width="6"/>
+    <rect x="40" y="58" width="13" height="13" rx="2.5" stroke-width="4.5"/>
+    <line x1="62" y1="60" x2="72" y2="60" stroke-width="4"/>
+    <line x1="62" y1="69" x2="72" y2="69" stroke-width="4"/>
+    <line x1="40" y1="81" x2="72" y2="81" stroke-width="4"/>
+  </g>
+  <use href="#jornal" filter="url(#brilho)" opacity="0.45"/>
+  <!-- o ponto de "ao vivo" -->
+  <circle cx="92" cy="34" r="9" fill="#ff5a3c" filter="url(#brilho)" opacity="0.8"/>
+  <circle cx="92" cy="34" r="6.5" fill="#ff5a3c"/>
+</svg>
