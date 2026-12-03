@@ -1,5 +1,6 @@
 """Núcleo do NONews, sem interface: baixar, ler feeds, extrair o texto das matérias e guardar o estado.
 Fica separado da janela para poder ser testado sozinho (e para a janela só cuidar de desenhar)."""
+import collections
 import datetime
 import email.utils
 import gzip
@@ -49,6 +50,7 @@ CONFIG_PADRAO = {
     'tema': 'sistema', 'destaque': 'ceu', 'regiao': 'br', 'intervalo': 30, 'imagens': True,
     'leitura': 'padrao', 'fonte_leitura': 'serifa', 'tamanho': 17, 'largura': 'media',
     'topicos': TOPICOS_PADRAO, 'bloqueados': [], 'janela': [1180, 760], 'lateral': True, 'ultimo': 'tudo',
+    'visual': 'cartoes', 'alertas': [],
 }
 
 
@@ -271,6 +273,27 @@ def juntar(listas, limite=MAX_ITENS_TOPICO):
     return saida[:limite]
 
 
+IDIOMAS = {   # palavras curtas que só aparecem (quase) num idioma
+    'pt': set('o os as do da dos das no na nos nas um uma com para pelo pela não são é em que'.split()),
+    'en': set('the and of to with for is are on from after over how what why'.split()),
+    'es': set('el los las del con una por para es en y que al según'.split()),
+    'fr': set('le les des du et une sur pour avec est dans au aux'.split()),
+    'de': set('der die das und mit für ein eine ist auf im zu von'.split()),
+    'it': set('il gli della delle del una per con che è nel'.split()),
+}
+
+
+def no_idioma(titulo, regiao):
+    """A busca do Bing mistura idiomas; fica só com as manchetes do idioma da região (e nunca CJK/cirílico)."""
+    if re.search(r'[\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]', titulo):
+        return False
+    alvo = 'en' if regiao == 'us' else 'pt'
+    palavras = re.findall(r'\w+', titulo.lower())
+    pontos = {i: sum(p in v for p in palavras) for i, v in IDIOMAS.items()}
+    outro = max(v for i, v in pontos.items() if i != alvo)
+    return pontos[alvo] >= outro or outro < 2
+
+
 def buscar_topico(topico, regiao, baixador=baixar):
     """(itens, erros) de um tópico: cada palavra-chave no Bing (Google se o Bing não trouxer nada) e cada feed."""
     listas, erros = [], 0
@@ -281,6 +304,8 @@ def buscar_topico(topico, regiao, baixador=baixar):
             try:
                 dados, _, _ = baixador(url)
                 itens = ler_feed(dados, topico['id'])
+                if tipo == 'busca':
+                    itens = [i for i in itens if no_idioma(i['titulo'], regiao)]
             except Exception:   # rede, HTTP, XML quebrado: o tópico segue com o que deu
                 itens = None
             if itens:
@@ -682,6 +707,7 @@ class Estado:
         salvos = ler_json(os.path.join(self.pasta, 'salvos.json'), [])
         self.salvos = [s for s in salvos if isinstance(s, dict) and s.get('id')] if isinstance(salvos, list) else []
         self.mudou_lidos = False
+        self.ler_extras()
 
     def lido(self, chave):
         return chave in self.lidos
@@ -750,6 +776,229 @@ class Estado:
                     break
                 total -= e.stat().st_size
                 os.remove(e.path)
+
+    # ----- semana, histórico e posição de leitura
+    def ler_extras(self):
+        semana = ler_json(os.path.join(self.pasta, 'semana.json'), {})
+        self.semana = semana if isinstance(semana, dict) else {}
+        historico = ler_json(os.path.join(self.pasta, 'historico.json'), [])
+        self.historico = [h for h in historico if isinstance(h, dict) and h.get('id')] if isinstance(historico, list) else []
+        posicoes = ler_json(os.path.join(self.pasta, 'posicoes.json'), {})
+        self.posicoes = posicoes if isinstance(posicoes, dict) else {}
+        self.mudou_semana = self.mudou_posicoes = False
+
+    def guardar_semana(self, itens, agora=None):
+        """Arquivo das notícias dos últimos 7 dias: é dele que sai a aba Impacto da semana."""
+        agora = agora or time.time()
+        for i in itens:
+            if agora - i['data'] < SEMANA and i['id'] not in self.semana:
+                self.semana[i['id']] = {k: i[k] for k in ('id', 'titulo', 'link', 'fonte', 'resumo', 'data', 'imagem',
+                                                          'topico', 'externo') if k in i}
+                self.mudou_semana = True
+        velhos = [k for k, v in self.semana.items() if agora - v.get('data', 0) > SEMANA]
+        for k in velhos:
+            del self.semana[k]
+        self.mudou_semana |= bool(velhos)
+        if len(self.semana) > MAX_SEMANA:   # fica com as mais novas
+            for k, _ in sorted(self.semana.items(), key=lambda kv: kv[1]['data'])[:len(self.semana) - MAX_SEMANA]:
+                del self.semana[k]
+
+    def abriu(self, item):
+        self.historico = [h for h in self.historico if h['id'] != item['id']]
+        self.historico.insert(0, {**{k: v for k, v in item.items() if k not in ('cobertura', 'fontes')},
+                                  'aberta': time.time()})
+        del self.historico[MAX_HISTORICO:]
+        gravar_json(os.path.join(self.pasta, 'historico.json'), self.historico)
+
+    def limpar_historico(self):
+        self.historico = []
+        gravar_json(os.path.join(self.pasta, 'historico.json'), [])
+
+    def posicao(self, chave):
+        return self.posicoes.get(chave, 0)
+
+    def guardar_posicao(self, chave, fracao):
+        fracao = round(fracao, 3)
+        if fracao >= 0.97:   # leu até o fim: a próxima abertura começa do topo
+            fracao = 0
+        if self.posicoes.get(chave, 0) != fracao:
+            self.posicoes.pop(chave, None)
+            if fracao:
+                self.posicoes[chave] = fracao
+            while len(self.posicoes) > MAX_POSICOES:
+                del self.posicoes[next(iter(self.posicoes))]
+            self.mudou_posicoes = True
+
+    def salvar_extras(self):
+        if self.mudou_semana:
+            gravar_json(os.path.join(self.pasta, 'semana.json'), self.semana)
+            self.mudou_semana = False
+        if self.mudou_posicoes:
+            gravar_json(os.path.join(self.pasta, 'posicoes.json'), self.posicoes)
+            self.mudou_posicoes = False
+
+# endregion
+
+
+# region Impacto da semana e relacionadas
+
+SEMANA = 7 * 86400
+MAX_SEMANA = 4000
+MAX_HISTORICO = 300
+MAX_POSICOES = 200
+VAZIAS = set('''
+a o as os um uma uns umas de do da dos das no na nos nas em por para pra com sem sob sobre entre ate até e ou
+que se mais menos muito muita muitos muitas ja já nao não sim seu sua seus suas ele ela eles elas isso esse essa
+este esta aquele aquela como quando onde qual quais quem ao aos à às pelo pela pelos pelas foi são sao ser está
+esta estão tem têm ter há ha vai vão diz dizem após apos antes depois novo nova novos novas veja video vídeo
+the of and to in for on with from at by is are was be as an it its this that new says
+2024 2025 2026 2027 hoje ontem agora ano anos dia dias semana mês mes brasil
+'''.split())
+
+
+def palavras(titulo):
+    """As palavras que dizem do que a manchete trata: sem acento, sem as vazias, raiz das 5 primeiras letras."""
+    import unicodedata
+    t = unicodedata.normalize('NFKD', titulo.lower()).encode('ascii', 'ignore').decode()
+    return {p[:5] for p in re.findall(r'[a-z0-9]{3,}', t) if p not in VAZIAS and not p.isdigit()} | \
+        {p for p in re.findall(r'\d{2,}', t) if len(p) != 4}   # números (exceto anos) ajudam: "14%", "R$ 240"
+
+
+def parecidas(a, b):
+    comum = len(a & b)
+    return comum >= 3 and comum / max(1, min(len(a), len(b))) >= 0.5
+
+
+def agrupar(itens):
+    """Junta as manchetes da mesma história (fontes diferentes falando da mesma coisa).
+    Índice invertido por palavra: compara cada manchete só com grupos que dividem alguma palavra."""
+    grupos, indice = [], collections.defaultdict(set)
+    for item in sorted(itens, key=lambda i: i['data']):
+        p = palavras(item['titulo'])
+        if len(p) < 3:
+            continue
+        candidatos = set()
+        for w in p:
+            candidatos |= indice[w]
+        alvo = next((g for g in sorted(candidatos) if parecidas(p, grupos[g]['palavras'])), None)
+        if alvo is None:
+            grupos.append({'itens': [], 'palavras': set(p), 'fontes': set()})
+            alvo = len(grupos) - 1
+        g = grupos[alvo]
+        g['itens'].append(item)
+        g['fontes'].add(item['fonte'].lower())
+        for w in p:
+            indice[w].add(alvo)
+    return grupos
+
+
+def impactantes(itens, agora=None, limite=40):
+    """As histórias que mais fontes cobriram na semana: cada fonte a mais pesa, e as recentes ganham um pouco."""
+    agora = agora or time.time()
+    saida = []
+    for g in agrupar(itens):
+        fontes = len(g['fontes'])
+        if fontes < 2:
+            continue
+        mais_nova = max(i['data'] for i in g['itens'])
+        nota = fontes * 3 + len(g['itens']) + 4 * max(0, 1 - (agora - mais_nova) / SEMANA)
+        principal = max(g['itens'], key=lambda i: (bool(i.get('imagem')), not i.get('externo'), len(i['resumo'])))
+        saida.append((nota, {**principal, 'cobertura': fontes, 'data': mais_nova,
+                             'fontes': sorted({i['fonte'] for i in g['itens']})}))
+    saida.sort(key=lambda x: -x[0])
+    return [i for _, i in saida[:limite]]
+
+
+def relacionadas(item, itens, limite=6):
+    """Outras fontes contando a mesma história."""
+    p = palavras(item['titulo'])
+    if len(p) < 3:
+        return []
+    vistas, saida = {item['fonte'].lower()}, []
+    for i in sorted(itens, key=lambda i: -i['data']):
+        if i['id'] != item['id'] and i['fonte'].lower() not in vistas and parecidas(p, palavras(i['titulo'])):
+            vistas.add(i['fonte'].lower())
+            saida.append(i)
+            if len(saida) >= limite:
+                break
+    return saida
+
+# endregion
+
+
+# region Exportar (Markdown e OPML)
+
+def para_markdown(artigo, item):
+    """A matéria em Markdown, para guardar ou abrir no WriteSome."""
+    def md(texto):
+        texto = re.sub(r'<a href="([^"]+)">(.*?)</a>', lambda m: f'[{m.group(2)}]({html.unescape(m.group(1))})', texto)
+        texto = re.sub(r'</?b>', '**', texto)
+        texto = re.sub(r'</?i>', '*', texto)
+        return html.unescape(re.sub(r'<[^>]+>', '', texto))
+    linhas = [f'# {artigo.get("titulo") or item["titulo"]}', '']
+    meta = [artigo.get('site') or item['fonte']]
+    if artigo.get('autor'):
+        meta.append(f'por {artigo["autor"]}')
+    meta.append(time.strftime('%d/%m/%Y %H:%M', time.localtime(artigo.get('data') or item['data'])))
+    linhas += [f'*{" · ".join(meta)}*', '', f'Fonte: <{artigo.get("original") or item["link"]}>', '']
+    if artigo.get('imagem'):
+        linhas += [f'![]({artigo["imagem"]})', '']
+    for b in artigo.get('blocos', []):
+        if b[0] == 'p':
+            linhas += [md(b[1]), '']
+        elif b[0] == 'h':
+            linhas += [f'## {b[1]}', '']
+        elif b[0] == 'citacao':
+            linhas += [f'> {b[1]}', '']
+        elif b[0] == 'item':
+            linhas.append(f'- {md(b[1])}')
+        elif b[0] == 'img':
+            linhas += [f'![{b[2]}]({b[1]})', '']
+        elif b[0] == 'pre':
+            linhas += ['```', b[1], '```', '']
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(linhas)).strip() + '\n'
+
+
+def nome_arquivo(titulo):
+    base = re.sub(r'[^\w\s-]', '', titulo, flags=re.U).strip()
+    return re.sub(r'\s+', ' ', base)[:80] or 'materia'
+
+
+def ler_opml(dados):
+    """[(categoria, título, url)] de um OPML (o formato que os leitores de RSS usam para trocar feeds)."""
+    try:
+        raiz = ET.fromstring(dados)
+    except ET.ParseError:
+        return []
+    saida = []
+
+    def visita(no, categoria):
+        for f in no:
+            if local(f.tag) != 'outline':
+                continue
+            url = f.get('xmlUrl') or f.get('xmlurl')
+            titulo = f.get('title') or f.get('text') or ''
+            if url:
+                saida.append((categoria, titulo, url))
+            else:
+                visita(f, titulo or categoria)
+    corpo = next((e for e in raiz.iter() if local(e.tag) == 'body'), raiz)
+    visita(corpo, '')
+    return saida
+
+
+def gerar_opml(topicos):
+    linhas = ['<?xml version="1.0" encoding="UTF-8"?>', '<opml version="2.0">',
+              '  <head><title>Tópicos do NONews</title></head>', '  <body>']
+    for t in topicos:
+        if not t['feeds']:
+            continue
+        linhas.append(f'    <outline text="{html.escape(t["nome"])}">')
+        for f in t['feeds']:
+            linhas.append(f'      <outline type="rss" text="{html.escape(f)}" xmlUrl="{html.escape(f)}"/>')
+        linhas.append('    </outline>')
+    linhas += ['  </body>', '</opml>']
+    return '\n'.join(linhas) + '\n'
 
 # endregion
 
