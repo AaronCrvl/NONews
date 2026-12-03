@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=NONews
+GenericName=Leitor de notícias
+Comment=Notícias dos tópicos que você escolhe, lidas dentro do app
+Exec=@PYTHON@ @PASTA@/nonews.py
+Icon=io.github.aaroncrvl.NONews
+Terminal=false
+Categories=Network;News;GTK;
+Keywords=notícias;news;rss;feed;jornal;
+StartupNotify=true
+StartupWMClass=io.github.aaroncrvl.NONews
