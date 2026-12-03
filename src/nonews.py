@@ -41,7 +41,11 @@ FONTES = {'serifa': ('Serifa', '"Noto Serif", "DejaVu Serif", Georgia, serif'),
           'sem': ('Sem serifa', '"Cantarell", "Noto Sans", sans-serif')}
 LARGURAS = {'estreita': ('Estreita', 600), 'media': ('Média', 720), 'larga': ('Larga', 880)}
 INTERVALOS = [(0, 'Só manual'), (15, 'A cada 15 min'), (30, 'A cada 30 min'), (60, 'A cada hora')]
-TUDO, SALVOS, BUSCA = 'tudo', 'salvos', 'busca'
+TUDO, SALVOS, BUSCA, SEMANA, HISTORICO = 'tudo', 'salvos', 'busca', 'semana', 'historico'
+CAPA = (400, 190)        # imagem grande da prévia no modo cartões
+GALERIA = 1600           # largura das imagens na galeria
+MAX_ALERTAS = 3          # notificações por atualização
+VISUAIS = {'cartoes': 'Cartões com imagem', 'lista': 'Lista compacta'}
 
 CSS = b"""
 .cabecalho-lista { font-weight: 700; font-size: 12px; opacity: 0.6; padding: 14px 14px 4px 14px; }
@@ -65,6 +69,18 @@ CSS = b"""
               padding: 10px; border-radius: 6px; }
 .leitor-imagem { border-radius: 10px; }
 .aviso-parcial { padding: 14px; }
+.leitor-texto button, .leitor-texto .aviso-parcial { font-family: "Cantarell", "Noto Sans", sans-serif; font-size: 14px; }
+.capa { border-radius: 10px; margin-bottom: 4px; }
+.cobertura { font-size: 11px; font-weight: 700; color: @accent_color; }
+.posicao { font-size: 11px; opacity: 0.6; }
+.progresso-leitura trough, .progresso-leitura progress { min-height: 3px; border-radius: 0; }
+.progresso-leitura trough { background: transparent; }
+.relacionadas-titulo { font-weight: 700; font-size: 0.85em; opacity: 0.7; margin-top: 18px; }
+.relacionada { padding: 8px 10px; }
+.relacionada-fonte { font-size: 0.72em; font-weight: 700; color: @accent_color; }
+.relacionada-titulo { font-size: 0.85em; }
+.galeria { background: black; }
+.galeria-legenda { color: white; background: alpha(black, 0.6); padding: 8px 14px; border-radius: 8px; }
 .barra-busca-web { padding: 6px 10px; }
 """
 
@@ -163,15 +179,24 @@ class Noticia(GObject.Object):
 
 class LinhaNoticia(Gtk.Box):
     def __init__(self):
-        super().__init__(spacing=12)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.add_css_class('noticia')
+        self.capa = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.COVER, css_classes=['capa'],
+                                overflow=Gtk.Overflow.HIDDEN, height_request=150)
+        self.append(self.capa)
+        self.corpo = Gtk.Box(spacing=12)
+        self.append(self.corpo)
         textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
         topo = Gtk.Box(spacing=6)
         self.fonte = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, css_classes=['fonte'])
         self.quando = Gtk.Label(xalign=0, css_classes=['quando'])
+        self.cobertura = Gtk.Label(xalign=0, css_classes=['cobertura'])
+        self.posicao = Gtk.Label(xalign=0, css_classes=['posicao'])
         self.salvo = Gtk.Image(icon_name='user-bookmarks-symbolic', pixel_size=12, css_classes=['marca-salvo'])
         topo.append(self.fonte)
         topo.append(self.quando)
+        topo.append(self.cobertura)
+        topo.append(self.posicao)
         topo.append(self.salvo)
         self.manchete = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=3,
                                   ellipsize=Pango.EllipsizeMode.END, css_classes=['manchete'])
@@ -182,18 +207,18 @@ class LinhaNoticia(Gtk.Box):
         self.figura = Gtk.Picture(can_shrink=True, valign=Gtk.Align.START, css_classes=['miniatura'],
                                   overflow=Gtk.Overflow.HIDDEN, content_fit=Gtk.ContentFit.COVER)
         self.figura.set_size_request(*MINIATURA)
-        self.append(textos)
-        self.append(self.figura)
+        self.corpo.append(textos)
+        self.corpo.append(self.figura)
         self.titulo_cab = Gtk.Label(xalign=0, css_classes=['cabecalho-lista'], hexpand=True)
         self.append(self.titulo_cab)
         self.item = None
 
 
-def mostrar_linha(linha, item, lida, salva, imagens_ligadas):
+def mostrar_linha(linha, item, lida, salva, imagens_ligadas, cartoes=False, posicao=0):
     cab = item.cabecalho is not None
     linha.titulo_cab.set_visible(cab)
-    for w in (linha.fonte.get_parent(), linha.manchete, linha.resumo, linha.figura):
-        w.set_visible(not cab)
+    linha.corpo.set_visible(not cab)
+    linha.capa.set_visible(False)
     linha.set_css_classes(['cabecalho'] if cab else ['noticia'] + (['lida'] if lida else []))
     if cab:
         linha.titulo_cab.set_label(item.cabecalho)
@@ -201,12 +226,22 @@ def mostrar_linha(linha, item, lida, salva, imagens_ligadas):
     d = item.d
     linha.fonte.set_label(d['fonte'])
     linha.quando.set_label(nucleo.ha_quanto(d['data']))
+    cobertura = d.get('cobertura')
+    linha.cobertura.set_visible(bool(cobertura))
+    if cobertura:
+        linha.cobertura.set_label(f'· {cobertura} fontes')
+        linha.cobertura.set_tooltip_text(', '.join(d.get('fontes', [])))
+    linha.posicao.set_visible(0 < posicao)
+    linha.posicao.set_label(f'· {round(posicao * 100)}% lida')
     linha.salvo.set_visible(salva)
     linha.manchete.set_label(d['titulo'])
     linha.resumo.set_label(d['resumo'] if d['resumo'] != d['titulo'] else '')
     linha.resumo.set_visible(bool(linha.resumo.get_label()))
     linha.figura.set_paintable(None)
-    linha.figura.set_visible(bool(d['imagem']) and imagens_ligadas)
+    linha.capa.set_paintable(None)
+    tem = bool(d['imagem']) and imagens_ligadas
+    linha.figura.set_visible(tem and not cartoes)
+    linha.capa.set_visible(tem and cartoes)
 
 # endregion
 
@@ -249,12 +284,18 @@ class Leitor(Gtk.Box):
         self.pilha.add_named(self.erro, 'erro')
 
         self.rolagem = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, css_classes=['leitor'])
+        self.progresso = Gtk.ProgressBar(valign=Gtk.Align.START, css_classes=['progresso-leitura'], can_target=False)
+        self.rolagem.get_vadjustment().connect('value-changed', self.ao_rolar)
+        self.fotos = []
+        self.item = None
         self.clamp = Adw.Clamp(maximum_size=720, tightening_threshold=560)
         self.coluna = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=28, margin_bottom=48,
                               margin_start=20, margin_end=20, css_classes=['leitor-texto'])
         self.clamp.set_child(self.coluna)
         self.rolagem.set_child(self.clamp)
-        self.pilha.add_named(self.rolagem, 'artigo')
+        camada = Gtk.Overlay(child=self.rolagem, css_classes=['fundo-leitor'])
+        camada.add_overlay(self.progresso)
+        self.pilha.add_named(camada, 'artigo')
         self.pilha.set_visible_child_name('vazio')
 
     def limpar(self):
@@ -290,17 +331,32 @@ class Leitor(Gtk.Box):
         if legenda:
             caixa.append(self.rotulo(legenda, ['leitor-legenda']))
 
+        indice = len(self.fotos)
+        self.fotos.append((url, legenda))
+        clique = Gtk.GestureClick()
+        clique.connect('released', lambda *_: self.janela.galeria(self.fotos, indice))
+        figura.add_controller(clique)
+        figura.set_cursor_from_name('zoom-in')
+        figura.set_tooltip_text('Ver a imagem inteira')
+
         def pronto(textura):
             if textura and textura.get_width() >= 120:   # ícones e pixels de rastreio ficam de fora
                 figura.set_paintable(textura)
+                # o GTK 4.8 deixa a Picture sem altura numa caixa vertical: o tamanho vai pela proporção
+                coluna = self.coluna.get_width() or LARGURAS[self.janela.cfg['largura']][1]
+                escala = self.get_scale_factor()
+                largura = min(textura.get_width() / escala, coluna)
+                figura.set_size_request(int(largura), int(largura * textura.get_height() / textura.get_width()))
                 caixa.set_visible(True)
         largura = LARGURAS[self.janela.cfg['largura']][1] * self.get_scale_factor()
         self.janela.imagens.pedir(url, largura, 0, pronto)
         return caixa
 
-    def mostrar(self, artigo, item):
+    def mostrar(self, artigo, item, relacionadas=()):
         self.giro.stop()
         self.limpar()
+        self.fotos = []
+        self.item = None   # não grava posição enquanto monta
         c = self.coluna
         partes = [artigo.get('site') or item['fonte']]
         quando = artigo.get('data') or item['data']
@@ -333,12 +389,45 @@ class Leitor(Gtk.Box):
                 c.append(self.imagem(b[1], b[2]))
             elif tipo == 'pre':
                 c.append(self.rotulo(b[1], ['leitor-pre']))
+        if relacionadas:
+            c.append(self.rotulo('A mesma história em outras fontes', ['relacionadas-titulo'], selecionavel=False))
+            lista = Gtk.ListBox(css_classes=['boxed-list'], selection_mode=Gtk.SelectionMode.NONE)
+            for r in relacionadas:
+                linha = Gtk.ListBoxRow(activatable=True)
+                caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, css_classes=['relacionada'])
+                caixa.append(Gtk.Label(label=r['fonte'], xalign=0, css_classes=['relacionada-fonte']))
+                caixa.append(Gtk.Label(label=r['titulo'], xalign=0, wrap=True, css_classes=['relacionada-titulo']))
+                linha.set_child(caixa)
+                linha.noticia = r
+                lista.append(linha)
+            lista.connect('row-activated', lambda _l, linha: self.janela.abrir(linha.noticia))
+            c.append(lista)
         rodape = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=24)
         rodape.append(Gtk.Button(label='Ver a página original', action_name='win.pagina', css_classes=['pill']))
         rodape.append(Gtk.Button(label='Abrir no navegador', action_name='win.navegador', css_classes=['pill', 'flat']))
         c.append(rodape)
-        self.rolagem.get_vadjustment().set_value(0)
+        aj = self.rolagem.get_vadjustment()
+        aj.set_value(0)
+        self.progresso.set_fraction(0)
         self.pilha.set_visible_child_name('artigo')
+        self.item = item
+        fracao = self.janela.estado.posicao(item['id'])
+        if fracao:   # volta de onde parou, quando a página já tiver altura
+            GLib.timeout_add(120, self.retomar, item, fracao)
+
+    def retomar(self, item, fracao):
+        aj = self.rolagem.get_vadjustment()
+        if self.item is item and aj.get_upper() > aj.get_page_size():
+            aj.set_value(fracao * (aj.get_upper() - aj.get_page_size()))
+            self.janela.avisar(f'Continuando de onde parou ({round(fracao * 100)}%)')
+        return False
+
+    def ao_rolar(self, aj):
+        espaco = aj.get_upper() - aj.get_page_size()
+        fracao = aj.get_value() / espaco if espaco > 0 else 0
+        self.progresso.set_fraction(fracao)
+        if self.item is not None and espaco > 0:
+            self.janela.estado.guardar_posicao(self.item['id'], fracao)
 
     def aviso_parcial(self):
         caixa = Gtk.Box(spacing=12, css_classes=['card', 'aviso-parcial'])
@@ -352,6 +441,67 @@ class Leitor(Gtk.Box):
     def rolar(self, paginas):
         aj = self.rolagem.get_vadjustment()
         aj.set_value(aj.get_value() + paginas * aj.get_page_increment())
+
+class Galeria(Adw.Window):
+    """As imagens da matéria em tela cheia: setas passam, Esc fecha."""
+
+    def __init__(self, janela, fotos, indice):
+        super().__init__(transient_for=janela, modal=True, css_classes=['galeria'], title='Imagens')
+        self.janela, self.fotos, self.indice = janela, fotos, indice
+        largura, altura = janela.get_width(), janela.get_height()
+        self.set_default_size(largura, altura)
+        camada = Gtk.Overlay()
+        self.figura = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN, hexpand=True, vexpand=True)
+        camada.set_child(self.figura)
+        self.giro = Gtk.Spinner(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, width_request=32, height_request=32)
+        camada.add_overlay(self.giro)
+        self.legenda = Gtk.Label(wrap=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=24,
+                                 css_classes=['galeria-legenda'], max_width_chars=90)
+        camada.add_overlay(self.legenda)
+        for icone, lado, passo in (('go-previous-symbolic', Gtk.Align.START, -1), ('go-next-symbolic', Gtk.Align.END, 1)):
+            b = Gtk.Button(icon_name=icone, halign=lado, valign=Gtk.Align.CENTER, margin_start=16, margin_end=16,
+                           css_classes=['osd', 'circular'], visible=len(fotos) > 1)
+            b.connect('clicked', lambda _b, p=passo: self.passar(p))
+            camada.add_overlay(b)
+        fechar = Gtk.Button(icon_name='window-close-symbolic', halign=Gtk.Align.END, valign=Gtk.Align.START,
+                            margin_top=16, margin_end=16, css_classes=['osd', 'circular'], tooltip_text='Fechar (Esc)')
+        fechar.connect('clicked', lambda *_: self.close())
+        camada.add_overlay(fechar)
+        self.set_content(camada)
+        teclas = Gtk.EventControllerKey()
+        teclas.connect('key-pressed', self.ao_tecla)
+        self.add_controller(teclas)
+        self.mostrar()
+
+    def ao_tecla(self, _c, tecla, _cod, _mod):
+        if tecla == Gdk.KEY_Escape:
+            self.close()
+        elif tecla in (Gdk.KEY_Right, Gdk.KEY_l, Gdk.KEY_space):
+            self.passar(1)
+        elif tecla in (Gdk.KEY_Left, Gdk.KEY_h, Gdk.KEY_BackSpace):
+            self.passar(-1)
+        else:
+            return False
+        return True
+
+    def passar(self, passo):
+        self.indice = (self.indice + passo) % len(self.fotos)
+        self.mostrar()
+
+    def mostrar(self):
+        url, legenda = self.fotos[self.indice]
+        contagem = f'{self.indice + 1} de {len(self.fotos)}' if len(self.fotos) > 1 else ''
+        texto = ' · '.join(filter(None, (legenda, contagem)))
+        self.legenda.set_label(texto)
+        self.legenda.set_visible(bool(texto))
+        self.giro.start()
+        indice = self.indice
+
+        def pronto(textura):
+            if indice == self.indice:
+                self.giro.stop()
+                self.figura.set_paintable(textura)
+        self.janela.imagens.pedir(url, GALERIA, 0, pronto)
 
 # endregion
 
@@ -375,6 +525,8 @@ class Janela(Adw.ApplicationWindow):
         self.busca_web = ''
         self.so_nao_lidas = False
         self.relogio = None
+        self.impacto = None      # cache da aba Impacto da semana; None = recalcular
+        self.foco = False
         self.estilo = Adw.StyleManager.get_default()
         self.set_default_size(*self.cfg['janela'])
 
@@ -389,6 +541,7 @@ class Janela(Adw.ApplicationWindow):
         self.aplicar_leitura()
         for t in self.cfg['topicos']:
             self.itens[t['id']], self.atualizado[t['id']] = self.estado.ler_topico(t['id'])
+            self.estado.guardar_semana(self.itens[t['id']])
         self.montar_lateral()
         self.escolher_topico(self.topico if self.existe(self.topico) else TUDO)
         self.connect('close-request', self.ao_fechar)
@@ -439,6 +592,7 @@ class Janela(Adw.ApplicationWindow):
         self.folha.connect('notify::folded', lambda *_: self.ajustar_botoes())
 
         painel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=340)
+        self.painel = painel
         painel.set_size_request(340, -1)
         self.cab_lista = Adw.HeaderBar(show_end_title_buttons=False)
         self.titulo_lista = Adw.WindowTitle(title='Tudo')
@@ -454,8 +608,15 @@ class Janela(Adw.ApplicationWindow):
         self.botao_busca = Gtk.ToggleButton(icon_name='system-search-symbolic', tooltip_text='Buscar (Ctrl+F)')
         self.cab_lista.pack_end(self.botao_busca)
         filtro = Gio.Menu()
-        filtro.append('Só as não lidas', 'win.nao-lidas')
-        filtro.append('Marcar todas como lidas', 'win.marcar-todas')
+        visual = Gio.Menu()
+        for chave, nome in VISUAIS.items():
+            visual.append(nome, f'win.visual::{chave}')
+        filtro.append_section(None, visual)
+        opcoes = Gio.Menu()
+        opcoes.append('Só as não lidas', 'win.nao-lidas')
+        opcoes.append('Marcar todas como lidas', 'win.marcar-todas')
+        opcoes.append('Limpar o histórico', 'win.limpar-historico')
+        filtro.append_section(None, opcoes)
         self.cab_lista.pack_end(Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=filtro,
                                                tooltip_text='Mais opções'))
         painel.append(self.cab_lista)
@@ -514,8 +675,15 @@ class Janela(Adw.ApplicationWindow):
                                                 tooltip_text='Aparência da leitura'))
         self.cab_leitor.pack_end(Gtk.Button(icon_name='web-browser-symbolic', action_name='win.pagina',
                                             tooltip_text='Ver a página original (O)'))
-        self.cab_leitor.pack_end(Gtk.Button(icon_name='edit-copy-symbolic', action_name='win.copiar-link',
-                                            tooltip_text='Copiar o link (Ctrl+L)'))
+        mais = Gio.Menu()
+        mais.append('Copiar o link', 'win.copiar-link')
+        mais.append('Exportar para Markdown', 'win.exportar')
+        mais.append('Abrir no navegador', 'win.navegador')
+        mais.append('Modo foco', 'win.foco')
+        self.cab_leitor.pack_end(Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=mais,
+                                                tooltip_text='Mais opções'))
+        self.cab_leitor.pack_start(Gtk.Button(icon_name='view-fullscreen-symbolic', action_name='win.foco',
+                                              tooltip_text='Modo foco (F11)'))
         lado.append(self.cab_leitor)
         self.leitor = Leitor(self)
         lado.append(self.leitor)
@@ -589,6 +757,10 @@ class Janela(Adw.ApplicationWindow):
         acao('alternar-lida', self.alternar_lida, tipo='s')
         acao('alternar-salvo', self.alternar_salvo_id, tipo='s')
         acao('fechar', self.close, ('<Control>w',))
+        acao('exportar', self.exportar, ('<Control>e',))
+        acao('foco', self.alternar_foco, ('F11',))
+        acao('limpar-historico', self.limpar_historico)
+        acao('abrir-pasta', lambda: Gtk.show_uri(self, GLib.filename_to_uri(pasta_exportar()), Gdk.CURRENT_TIME))
         acao('sair', lambda: self.get_application().quit(), ('<Control>q',))
         nao_lidas = Gio.SimpleAction.new_stateful('nao-lidas', None, GLib.Variant('b', False))
         nao_lidas.connect('activate', self.ao_nao_lidas)
@@ -598,6 +770,7 @@ class Janela(Adw.ApplicationWindow):
         estado('leitura', self.cfg['leitura'], self.ao_leitura)
         estado('fonte-leitura', self.cfg['fonte_leitura'], self.ao_leitura)
         estado('largura', self.cfg['largura'], self.ao_leitura)
+        estado('visual', self.cfg['visual'], self.ao_visual)
 
         # letras soltas: na fase de bolha, então não atrapalham quem digita na busca
         teclas = Gtk.ShortcutController(propagation_phase=Gtk.PropagationPhase.BUBBLE)
@@ -629,7 +802,7 @@ class Janela(Adw.ApplicationWindow):
         css = f'.leitor-texto {{ font-family: {familia}; font-size: {self.cfg["tamanho"]}px; }}'
         css += ' .leitor-texto label { line-height: 1.5; }' if Gtk.get_minor_version() >= 10 else ''
         if fundo:
-            css += (f' .leitor, .leitor > viewport {{ background: {fundo}; color: {texto}; }}'
+            css += (f' .fundo-leitor, .leitor, .leitor > viewport {{ background-color: {fundo}; color: {texto}; }}'
                     f' .leitor label {{ color: {texto}; }}'
                     f' .leitor .card {{ background: alpha({texto}, 0.07); color: {texto}; }}')
         self.provedor_leitura.load_from_data(css.encode())
@@ -648,6 +821,12 @@ class Janela(Adw.ApplicationWindow):
         self.aplicar_leitura()
         nucleo.salvar_config(self.cfg)
 
+    def ao_visual(self, acao, valor):
+        acao.set_state(valor)
+        self.cfg['visual'] = valor.get_string()
+        nucleo.salvar_config(self.cfg)
+        self.preencher()
+
     def mudar_tamanho(self, passo):
         self.cfg['tamanho'] = max(13, min(26, self.cfg['tamanho'] + passo))
         self.aplicar_leitura()
@@ -655,14 +834,17 @@ class Janela(Adw.ApplicationWindow):
 
     # ----- tópicos (lateral)
     def existe(self, chave):
-        return chave in (TUDO, SALVOS) or (chave == BUSCA and self.busca_web) or \
+        return chave in (TUDO, SALVOS, SEMANA, HISTORICO) or (chave == BUSCA and self.busca_web) or \
             any(t['id'] == chave for t in self.cfg['topicos'])
 
     def montar_lateral(self):
         while (r := self.lista_topicos.get_row_at_index(0)) is not None:
             self.lista_topicos.remove(r)
         self.linhas_topicos = {}
-        especiais = [(TUDO, 'Tudo', 'view-continuous-symbolic'), (SALVOS, 'Salvos', 'user-bookmarks-symbolic')]
+        especiais = [(TUDO, 'Tudo', 'view-continuous-symbolic'),
+                     (SEMANA, 'Impacto da semana', 'emblem-important-symbolic'),
+                     (SALVOS, 'Salvos', 'user-bookmarks-symbolic'),
+                     (HISTORICO, 'Histórico', 'document-open-recent-symbolic')]
         if self.busca_web:
             especiais.append((BUSCA, f'“{self.busca_web}”', 'system-search-symbolic'))
         for i, (chave, nome, icone) in enumerate(especiais + [(t['id'], t['nome'], t['icone'])
@@ -708,6 +890,14 @@ class Janela(Adw.ApplicationWindow):
             return nucleo.juntar([self.itens.get(t['id'], []) for t in self.cfg['topicos']], MAX_TUDO)
         if chave == SALVOS:
             return [{k: v for k, v in s.items() if k != 'artigo'} for s in self.estado.salvos]
+        if chave == HISTORICO:
+            return self.estado.historico
+        if chave == SEMANA:
+            if self.impacto is None:
+                regiao = self.cfg['regiao']
+                pool = [i for i in self.estado.semana.values() if nucleo.no_idioma(i['titulo'], regiao)]
+                self.impacto = nucleo.impactantes(self.visiveis(pool))
+            return self.impacto
         return self.itens.get(chave, [])
 
     def nome_de(self, chave):
@@ -715,6 +905,10 @@ class Janela(Adw.ApplicationWindow):
             return 'Tudo'
         if chave == SALVOS:
             return 'Salvos'
+        if chave == SEMANA:
+            return 'Impacto da semana'
+        if chave == HISTORICO:
+            return 'Histórico'
         if chave == BUSCA:
             return f'Busca: {self.busca_web}'
         return next((t['nome'] for t in self.cfg['topicos'] if t['id'] == chave), '')
@@ -729,7 +923,7 @@ class Janela(Adw.ApplicationWindow):
             self.flap.set_reveal_flap(False)
         if self.folha.get_folded():
             self.folha.set_visible_child(self.pilha_lista.get_parent())
-        if chave not in (TUDO, SALVOS) and not self.itens.get(chave) and chave not in self.baixando:
+        if chave not in (TUDO, SALVOS, SEMANA, HISTORICO) and not self.itens.get(chave) and chave not in self.baixando:
             self.atualizar([chave])
 
     # ----- lista de notícias
@@ -740,7 +934,7 @@ class Janela(Adw.ApplicationWindow):
         filtro = self.campo_busca.get_text().strip().lower() if self.barra_busca.get_search_mode() else ''
         if filtro:
             itens = [i for i in itens if filtro in f'{i["titulo"]} {i["resumo"]} {i["fonte"]}'.lower()]
-        if self.so_nao_lidas and chave != SALVOS:
+        if self.so_nao_lidas and chave not in (SALVOS, HISTORICO):
             itens = [i for i in itens if not self.estado.lido(i['id']) or (self.atual and i['id'] == self.atual['id'])]
         self.botao_web.set_visible(bool(filtro))
         if filtro:
@@ -748,7 +942,7 @@ class Janela(Adw.ApplicationWindow):
         novos, grupo = [], None
         agora = time.time()
         for i in itens:
-            g = nucleo.grupo_de(i['data'], agora) if chave != SALVOS else None
+            g = nucleo.grupo_de(i['data'], agora) if chave not in (SALVOS, SEMANA, HISTORICO) else None
             if g != grupo and g:
                 novos.append(Noticia(cabecalho=g))
                 grupo = g
@@ -773,6 +967,13 @@ class Janela(Adw.ApplicationWindow):
         if filtro:
             v.set_title('Nada por aqui')
             v.set_description('Aperte Enter para buscar na web')
+        elif chave == SEMANA:
+            v.set_title('Ainda sem histórias em comum')
+            v.set_description('Esta aba junta a mesma notícia contada por várias fontes nos últimos 7 dias. '
+                              'Ela enche conforme o NONews atualiza os tópicos.')
+        elif chave == HISTORICO:
+            v.set_title('Nada lido ainda')
+            v.set_description('As notícias que você abrir aparecem aqui')
         elif chave == SALVOS:
             v.set_title('Nenhuma notícia salva')
             v.set_description('Salve com o marcador do leitor ou a tecla S: fica disponível até sem internet')
@@ -794,6 +995,10 @@ class Janela(Adw.ApplicationWindow):
             texto = 'Atualizando…'
         elif chave == SALVOS:
             texto = f'{len(self.estado.salvos)} salvas'
+        elif chave == SEMANA:
+            texto = 'Mais cobertas em 7 dias'
+        elif chave == HISTORICO:
+            texto = f'{len(self.estado.historico)} lidas recentemente'
         else:
             quando = self.atualizado.get(chave) if chave != TUDO else max(self.atualizado.values(), default=0)
             texto = f'Atualizado {nucleo.ha_quanto(quando)}' if quando else ''
@@ -809,22 +1014,32 @@ class Janela(Adw.ApplicationWindow):
             return
         item.linha = linha
         d = item.d
-        mostrar_linha(linha, item, self.estado.lido(d['id']), self.estado.salvo(d['id']), self.cfg['imagens'])
-        if d['imagem'] and self.cfg['imagens']:
-            escala = self.get_scale_factor()
-
-            def pronto(textura, it=item):
-                if linha.item is it:   # a linha pode já ter sido reaproveitada para outra notícia
-                    if textura:
-                        linha.figura.set_paintable(textura)
-                    else:
-                        linha.figura.set_visible(False)
-            self.imagens.pedir(d['imagem'], MINIATURA[0] * escala, MINIATURA[1] * escala, pronto)
+        self.mostrar_noticia(linha, item)
         gesto = getattr(linha, 'gesto', None)
         if gesto is None:   # botão direito: menu da notícia
             linha.gesto = Gtk.GestureClick(button=3)
             linha.gesto.connect('pressed', lambda g, _n, x, y: self.menu_noticia(g.get_widget(), x, y))
             linha.add_controller(linha.gesto)
+
+    def mostrar_noticia(self, linha, item):
+        """Textos, marcas e a imagem (miniatura ou capa, conforme o visual escolhido)."""
+        d = item.d
+        cartoes = self.cfg['visual'] == 'cartoes'
+        mostrar_linha(linha, item, self.estado.lido(d['id']), self.estado.salvo(d['id']), self.cfg['imagens'],
+                      cartoes, self.estado.posicao(d['id']))
+        if not (d['imagem'] and self.cfg['imagens']):
+            return
+        escala = self.get_scale_factor()
+        alvo = linha.capa if cartoes else linha.figura
+        largura, altura = CAPA if cartoes else MINIATURA
+
+        def pronto(textura, it=item):
+            if linha.item is it:   # a linha pode já ter sido reaproveitada para outra notícia
+                if textura:
+                    alvo.set_paintable(textura)
+                else:
+                    alvo.set_visible(False)
+        self.imagens.pedir(d['imagem'], largura * escala, altura * escala, pronto)
 
     def soltar_linha(self, _fabrica, li):
         linha, item = li.get_child(), li.get_item()
@@ -899,19 +1114,18 @@ class Janela(Adw.ApplicationWindow):
         if pos is not None:
             item = self.modelo.get_item(pos)
             if item.linha is not None:
-                mostrar_linha(item.linha, item, self.estado.lido(chave), self.estado.salvo(chave), self.cfg['imagens'])
-                if item.d['imagem'] and self.cfg['imagens']:
-                    escala = self.get_scale_factor()
-                    linha = item.linha
-                    self.imagens.pedir(item.d['imagem'], MINIATURA[0] * escala, MINIATURA[1] * escala,
-                                       lambda t: linha.item is item and t and linha.figura.set_paintable(t))
+                self.mostrar_noticia(item.linha, item)
 
     # ----- leitor
     def abrir(self, item, recarregar=False):
         self.atual = item
         self.vez += 1
         vez = self.vez
+        anterior = self.leitor.item
         self.estado.marcar([item['id']])
+        self.estado.abriu(item)
+        if anterior is not None:
+            self.redesenhar(anterior['id'])   # mostra o "% lida" de onde parou
         self.redesenhar(item['id'])
         self.contar()
         self.cab_leitor.get_title_widget().set_title(item['fonte'])
@@ -923,7 +1137,7 @@ class Janela(Adw.ApplicationWindow):
         if artigo:
             self.artigos[item['id']] = artigo
             self.artigos.move_to_end(item['id'])
-            self.leitor.mostrar(artigo, item)
+            self.leitor.mostrar(artigo, item, self.relacionadas(item))
             return
         if item.get('externo'):   # link do Google News: só abre com JavaScript
             self.leitor.falhou('Esta notícia veio do Google News, que só abre a matéria pelo site dele.')
@@ -949,12 +1163,55 @@ class Janela(Adw.ApplicationWindow):
         if vez != self.vez:
             return False
         if artigo and artigo['blocos']:
-            self.leitor.mostrar(artigo, item)
+            self.leitor.mostrar(artigo, item, self.relacionadas(item))
         elif artigo:
             self.leitor.falhou('O site não deixou o texto à vista do modo leitura. Dá para ver a página aqui mesmo.')
         else:
             self.leitor.falhou(motivo_erro(erro))
         return False
+
+    def relacionadas(self, item):
+        todas = {i['id']: i for t in self.cfg['topicos'] for i in self.itens.get(t['id'], [])}
+        todas.update(self.estado.semana)
+        return nucleo.relacionadas(item, self.visiveis(list(todas.values())))
+
+    def galeria(self, fotos, indice):
+        if fotos:
+            Galeria(self, fotos, indice).present()
+
+    def exportar(self):
+        """A matéria aberta vira um .md em Documentos/NONews (dá para abrir no WriteSome)."""
+        artigo = self.artigos.get(self.atual['id']) if self.atual else None
+        if not artigo:
+            self.avisar('Abra uma matéria no modo leitura para exportar')
+            return
+        pasta = pasta_exportar()
+        os.makedirs(pasta, exist_ok=True)
+        caminho = os.path.join(pasta, nucleo.nome_arquivo(artigo.get('titulo') or self.atual['titulo']) + '.md')
+        with open(caminho, 'w', encoding='utf-8') as f:
+            f.write(nucleo.para_markdown(artigo, self.atual))
+        self.avisar(f'Exportada para {os.path.basename(os.path.dirname(pasta))}/NONews', 'Abrir pasta',
+                    'win.abrir-pasta')
+
+    def alternar_foco(self):
+        """Só o texto: esconde os tópicos e a lista, em tela cheia. F11 ou Esc volta."""
+        self.foco = not self.foco
+        if self.foco:
+            self.lateral_antes = self.flap.get_reveal_flap()
+            self.flap.set_reveal_flap(False)
+            self.folha.set_visible_child(self.lado_leitor)
+            self.fullscreen()
+        else:
+            self.flap.set_reveal_flap(self.lateral_antes)
+            self.unfullscreen()
+        self.painel.set_visible(not self.foco)
+        self.painel.get_next_sibling().set_visible(not self.foco)   # o separador
+        self.cab_leitor.set_show_end_title_buttons(not self.foco)
+
+    def limpar_historico(self):
+        self.estado.limpar_historico()
+        if self.topico == HISTORICO:
+            self.preencher()
 
     def ao_botao_salvar(self, botao):
         if getattr(self, 'mexendo_salvo', False) or not self.atual:
@@ -1035,7 +1292,9 @@ class Janela(Adw.ApplicationWindow):
             Gtk.show_uri(self, url, Gdk.CURRENT_TIME)
 
     def esc(self):
-        if self.barra_busca.get_search_mode():
+        if self.foco:
+            self.alternar_foco()
+        elif self.barra_busca.get_search_mode():
             self.botao_busca.set_active(False)
         elif self.folha.get_folded() and self.folha.get_visible_child() is self.lado_leitor:
             self.folha.navigate(Adw.NavigationDirection.BACK)
@@ -1098,7 +1357,12 @@ class Janela(Adw.ApplicationWindow):
     def ao_topico(self, chave, itens, erros):
         self.baixando.discard(chave)
         if itens or chave not in self.itens:
+            antes = {i['id'] for i in self.itens.get(chave, [])}
+            if antes:
+                self.alertar([i for i in itens if i['id'] not in antes])
             self.itens[chave] = itens
+            self.estado.guardar_semana(itens)
+            self.impacto = None
             self.atualizado[chave] = time.time()
             if chave != BUSCA:
                 self.executor.submit(self.estado.gravar_topico, chave, itens)
@@ -1110,7 +1374,33 @@ class Janela(Adw.ApplicationWindow):
         self.botao_atualizar.set_sensitive(not self.baixando)
         if not self.baixando:
             self.legenda()
+            self.estado.salvar_extras()
         return False
+
+    def alertar(self, novas):
+        """Notificação quando chega manchete com uma das palavras de alerta (só com o app aberto)."""
+        palavras = [(p, nucleo.palavras(p) or {p.lower()}) for p in self.cfg.get('alertas', [])]
+        if not palavras:
+            return
+        enviadas = 0
+        for item in novas:
+            titulo = nucleo.palavras(item['titulo'])
+            for p, raiz in palavras:
+                if raiz <= titulo or p.lower() in item['titulo'].lower():
+                    n = Gio.Notification.new(f'{p} · {item["fonte"]}')
+                    n.set_body(item['titulo'])
+                    n.set_default_action_and_target_value('app.abrir-noticia', GLib.Variant('s', item['id']))
+                    self.get_application().send_notification(f'alerta-{item["id"]}', n)
+                    enviadas += 1
+                    break
+            if enviadas >= MAX_ALERTAS:
+                break
+
+    def abrir_por_id(self, chave):
+        todas = {i['id']: i for t in self.cfg['topicos'] for i in self.itens.get(t['id'], [])}
+        if chave in todas:
+            self.abrir(todas[chave])
+        self.present()
 
     def atualizar_velhos(self):
         """Ao abrir: só baixa de novo o que passou do intervalo (ou tudo, se for manual e nunca baixou)."""
@@ -1172,6 +1462,7 @@ class Janela(Adw.ApplicationWindow):
         self.cfg['lateral'] = self.botao_lateral.get_active()
         nucleo.salvar_config(self.cfg)
         self.estado.salvar_lidos()
+        self.estado.salvar_extras()
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.imagens.executor.shutdown(wait=False, cancel_futures=True)
         return False
@@ -1191,12 +1482,19 @@ def motivo_erro(erro):
     return 'O site respondeu de um jeito que o modo leitura não entendeu.'
 
 
+def pasta_exportar():
+    documentos = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or os.path.expanduser('~')
+    return os.path.join(documentos, 'NONews')
+
+
 def janela_atalhos():
     grupos = [('Notícias', [('j', 'Próxima'), ('k', 'Anterior'), ('s', 'Salvar ou tirar dos salvos'),
                             ('m', 'Marcar como lida ou não lida'), ('o', 'Ver a página original'),
-                            ('v', 'Abrir no navegador'), ('&lt;Control&gt;l', 'Copiar o link')]),
+                            ('v', 'Abrir no navegador'), ('&lt;Control&gt;l', 'Copiar o link'),
+                            ('&lt;Control&gt;e', 'Exportar para Markdown')]),
               ('Leitura', [('space', 'Descer a página'), ('&lt;Shift&gt;space', 'Subir a página'),
-                           ('&lt;Control&gt;plus', 'Aumentar a letra'), ('&lt;Control&gt;minus', 'Diminuir a letra')]),
+                           ('&lt;Control&gt;plus', 'Aumentar a letra'), ('&lt;Control&gt;minus', 'Diminuir a letra'),
+                           ('F11', 'Modo foco')]),
               ('Geral', [('F5', 'Atualizar'), ('&lt;Control&gt;f', 'Buscar'), ('F9', 'Mostrar os tópicos'),
                          ('&lt;Control&gt;n', 'Novo tópico'), ('&lt;Control&gt;comma', 'Preferências'),
                          ('Escape', 'Voltar'), ('&lt;Control&gt;q', 'Sair')])]
@@ -1243,6 +1541,16 @@ class Preferencias(Adw.PreferencesWindow):
         pagina.add(self.grupo)
         for t in self.cfg['topicos']:
             self.linha_topico(dict(t))
+        g = Adw.PreferencesGroup(title='Importar e exportar feeds',
+                                 description='OPML é o formato que os leitores de RSS usam para trocar listas de feeds')
+        for titulo, rotulo, funcao in (('Importar OPML', 'Importar', self.importar_opml),
+                                       ('Exportar OPML', 'Exportar', self.exportar_opml)):
+            linha = Adw.ActionRow(title=titulo)
+            b = Gtk.Button(label=rotulo, valign=Gtk.Align.CENTER)
+            b.connect('clicked', lambda *_a, f=funcao: f())
+            linha.add_suffix(b)
+            g.add(linha)
+        pagina.add(g)
         self.add(pagina)
 
         geral = Adw.PreferencesPage(title='Geral', icon_name='emblem-system-symbolic')
@@ -1260,6 +1568,14 @@ class Preferencias(Adw.PreferencesWindow):
         linha.add_suffix(self.imagens)
         linha.set_activatable_widget(self.imagens)
         g.add(linha)
+        geral.add(g)
+
+        g = Adw.PreferencesGroup(title='Alertas',
+                                 description='Avisa com uma notificação quando chega manchete com uma destas palavras '
+                                             '(enquanto o NONews está aberto)')
+        self.alertas = Adw.EntryRow(title='Palavras de alerta, separadas por vírgula',
+                                    text=', '.join(self.cfg.get('alertas', [])))
+        g.add(self.alertas)
         geral.add(g)
 
         self.grupo_bloqueados = Adw.PreferencesGroup(
@@ -1346,6 +1662,54 @@ class Preferencias(Adw.PreferencesWindow):
         toast.connect('button-clicked', lambda *_: (self.linhas.append(e), self.grupo.add(e)))
         self.add_toast(toast)
 
+    def escolher_arquivo(self, titulo, salvar, pronto, nome=''):
+        dialogo = Gtk.FileChooserNative(title=titulo, transient_for=self, modal=True,
+                                        action=Gtk.FileChooserAction.SAVE if salvar else Gtk.FileChooserAction.OPEN)
+        filtro = Gtk.FileFilter(name='OPML')
+        filtro.add_pattern('*.opml')
+        filtro.add_pattern('*.xml')
+        dialogo.add_filter(filtro)
+        if nome:
+            dialogo.set_current_name(nome)
+
+        def resposta(d, r):
+            if r == Gtk.ResponseType.ACCEPT and d.get_file():
+                pronto(d.get_file().get_path())
+            d.destroy()
+        dialogo.connect('response', resposta)
+        dialogo.show()
+        self.dialogo = dialogo   # segura a referência até a resposta
+
+    def importar_opml(self):
+        def pronto(caminho):
+            try:
+                with open(caminho, 'rb') as f:
+                    feeds = nucleo.ler_opml(f.read())
+            except OSError:
+                feeds = []
+            if not feeds:
+                self.add_toast(Adw.Toast(title='Nenhum feed encontrado nesse arquivo'))
+                return
+            por_categoria = collections.defaultdict(list)
+            for categoria, _titulo, url in feeds:
+                por_categoria[categoria or 'Importados'].append(url)
+            ids = {x.topico['id'] for x in self.linhas}
+            for nome, urls in por_categoria.items():
+                chave = nucleo.novo_id(nome, ids)
+                ids.add(chave)
+                self.linha_topico({'id': chave, 'nome': nome, 'icone': 'view-list-bullet-symbolic', 'termos': [],
+                                   'feeds': urls})
+            self.add_toast(Adw.Toast(title=f'{len(feeds)} feeds em {len(por_categoria)} tópicos'))
+        self.escolher_arquivo('Importar OPML', False, pronto)
+
+    def exportar_opml(self):
+        def pronto(caminho):
+            topicos = [x.topico for x in self.linhas]
+            with open(caminho, 'w', encoding='utf-8') as f:
+                f.write(nucleo.gerar_opml(topicos))
+            self.add_toast(Adw.Toast(title=f'Feeds exportados para {os.path.basename(caminho)}'))
+        self.escolher_arquivo('Exportar OPML', True, pronto, 'nonews.opml')
+
     def montar_bloqueados(self):
         if hasattr(self, 'linhas_bloqueados'):
             for linha in self.linhas_bloqueados:
@@ -1391,6 +1755,7 @@ class Preferencias(Adw.PreferencesWindow):
         self.cfg['intervalo'] = INTERVALOS[self.intervalo.get_selected()][0]
         imagens_mudou = self.cfg['imagens'] != self.imagens.get_active()
         self.cfg['imagens'] = self.imagens.get_active()
+        self.cfg['alertas'] = separar(self.alertas.get_text())
         mudados = {t['id'] for t in topicos if self.antes.get(t['id']) != (tuple(t['termos']), tuple(t['feeds']))}
         if self.cfg['regiao'] != self.regiao_antes:
             mudados |= {t['id'] for t in topicos if t['termos']}
@@ -1407,6 +1772,10 @@ class Preferencias(Adw.PreferencesWindow):
 class App(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID)
+        acao = Gio.SimpleAction.new('abrir-noticia', GLib.VariantType('s'))
+        acao.connect('activate', lambda _a, v: self.get_active_window() and
+                     self.get_active_window().abrir_por_id(v.get_string()))
+        self.add_action(acao)
 
     def do_activate(self):
         janela = self.get_active_window()

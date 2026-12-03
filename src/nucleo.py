@@ -327,6 +327,8 @@ PULAR = {'script', 'style', 'noscript', 'svg', 'iframe', 'form', 'button', 'nav'
 RUIM = re.compile(r'\b(?:comment|coment|share|compart|related|relacionad|recomend|footer|rodape|sidebar|promo|newsletter|'
                   r'banner|publicidade|advert|\bads?\b|social|menu|cookie|leia-?tambem|veja-?tambem|saiba-?mais|'
                   r'tags?\b|breadcrumb|paywall|modal|popup)', re.I)
+PROMO = re.compile(r'whatsapp|telegram|newsletter|canal (do|no)|siga (o|a|nosso)|nos acompanhe|google (news|discover)|'
+                   r'cupo(m|ns)|baixe o app|inscreva-se', re.I)   # chamada de divulgação no meio do texto
 LIXO = re.compile(r'^\s*(leia (também|mais)|veja (também|mais)|publicidade|continua (após|depois)|siga (o|a|nosso)|'
                   r'assine|compartilhe|clique aqui|inscreva-se|receba (as|nossas)|baixe o app|📲|📱|🔔)', re.I)
 
@@ -526,7 +528,7 @@ def blocos_de(raiz, base):
         for f in x.filhos:
             if isinstance(f, str):
                 t = f.strip()
-                if len(t) > 80:   # texto solto direto no container (sites que usam <br> em vez de <p>)
+                if len(t) > 80 and not LIXO.match(t) and not (len(t) < 220 and PROMO.search(t)):   # texto solto (sites com <br>)
                     saida.append(('p', html.escape(re.sub(r'\s+', ' ', t), quote=False)))
                 continue
             if ruim(f) and f.tag != 'p':
@@ -534,7 +536,8 @@ def blocos_de(raiz, base):
             tag = f.tag
             if tag == 'p':
                 m = markup(f, base)
-                if m and not LIXO.match(texto_de(f)):
+                t = texto_de(f)
+                if m and not LIXO.match(t) and not (len(t) < 220 and PROMO.search(t)):
                     saida.append(('p', m))
                 for img in (g for g in f.filhos if isinstance(g, No) and g.tag == 'img'):
                     src = fonte_imagem(img, base)
