@@ -93,6 +93,14 @@ CSS = b"""
 
 # region Imagens
 
+def com_icone(titulo_, tamanho=22):
+    """O ícone do app ao lado do título no cabeçalho: cada app com a sua cara."""
+    caixa = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+    caixa.append(Gtk.Image(icon_name=APP_ID, pixel_size=tamanho))
+    caixa.append(titulo_)
+    return caixa
+
+
 class Imagens:
     """Baixa e reduz as imagens numa thread; guarda no disco (~/.cache/nonews/imagens) e as miniaturas na memória."""
 
@@ -574,7 +582,7 @@ class Janela(Adw.ApplicationWindow):
 
         # lateral: tópicos
         lateral = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=230, css_classes=['background'])
-        cab = Adw.HeaderBar(show_end_title_buttons=False, title_widget=Adw.WindowTitle(title='NONews'))
+        cab = Adw.HeaderBar(show_end_title_buttons=False, title_widget=com_icone(Adw.WindowTitle(title='NONews')))
         menu = Gio.Menu()
         aparencia = Gio.Menu()
         tema = Gio.Menu()
