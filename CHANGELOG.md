@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1 (04/12/2026)
+
+- Temas Grafite, Meia-noite e Papel, iguais aos do Sense8 e do WriteSome.
+- Popover de Aparência (Ctrl+Shift+A) com tema e cor de destaque em bolinhas.
+- Cores de destaque novas: Rosa, Âmbar, Menta e Ardósia.
+- Opção de iniciar com o sistema no menu.
+
 ## 1.0 (03/12/2026)
 
 - Núcleo: feeds RSS/Atom, busca no Bing News com reserva no Google News, extrator do modo leitura e estado.

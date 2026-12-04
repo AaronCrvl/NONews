@@ -30,7 +30,7 @@ import nucleo  # noqa: E402
 APP_ID = 'io.github.aaroncrvl.NONews'
 GLib.set_prgname(APP_ID)              # WM_CLASS igual ao .desktop: um ícone só na dock
 GLib.set_application_name('NONews')
-VERSAO = '1.0'
+VERSAO = '1.1'
 PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pagina.py')
 MEMORIA_IMAGENS = 16 * 1024 * 1024   # orçamento das miniaturas e capas na memória (medido: capas sem teto passavam de 130 MiB)
 MAX_ARTIGOS = 20         # matérias já extraídas, para voltar sem baixar de novo
@@ -38,9 +38,30 @@ MAX_TUDO = 200
 LIMITE_IMAGEM = 4_000_000
 MINIATURA = (88, 66)
 TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
-         'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK)}
+         'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK), 'grafite': ('Grafite', Adw.ColorScheme.FORCE_DARK),
+         'meia_noite': ('Meia-noite', Adw.ColorScheme.FORCE_DARK), 'papel': ('Papel', Adw.ColorScheme.FORCE_LIGHT)}
+TEMAS_CSS = {   # os mesmos do Sense8 e do WriteSome
+    'grafite': """
+@define-color window_bg_color #232528; @define-color headerbar_bg_color #232528; @define-color view_bg_color #1c1e21;
+@define-color popover_bg_color #2c2f33; @define-color dialog_bg_color #2c2f33; @define-color card_bg_color alpha(white, 0.05);
+window.background { background-color: #232528; }""",
+    'meia_noite': """
+@define-color window_bg_color #000000; @define-color headerbar_bg_color #000000; @define-color view_bg_color #0b0b0b;
+@define-color popover_bg_color #161616; @define-color dialog_bg_color #161616; @define-color card_bg_color alpha(white, 0.06);
+window.background { background-color: #000000; }""",
+    'papel': """
+@define-color window_bg_color #f5efe4; @define-color headerbar_bg_color #f5efe4; @define-color view_bg_color #fbf7f0;
+@define-color popover_bg_color #fbf7f0; @define-color dialog_bg_color #fbf7f0;
+@define-color window_fg_color #3a3127; @define-color view_fg_color #3a3127; @define-color headerbar_fg_color #3a3127;
+@define-color popover_fg_color #3a3127;
+window.background { background-color: #f5efe4; }""",
+}
+AMOSTRAS_TEMA = {'sistema': 'linear-gradient(135deg, #fafafa 50%, #303030 50%)', 'claro': '#fafafa', 'escuro': '#303030',
+                 'grafite': '#232528', 'meia_noite': '#000000', 'papel': '#f5efe4'}
 DESTAQUES = {'ceu': ('Céu', '#4c9bd6'), 'pessego': ('Pêssego', '#e38c59'), 'salvia': ('Sálvia', '#4fae8a'),
-             'lavanda': ('Lavanda', '#9a7fd1')}   # as mesmas do Sense8 e do WriteSome
+             'lavanda': ('Lavanda', '#9a7fd1'), 'rosa': ('Rosa', '#d96c9a'), 'ambar': ('Âmbar', '#d4a03a'),
+             'menta': ('Menta', '#3fb0a9'), 'ardosia': ('Ardósia', '#7d8ca3')}   # as mesmas do Sense8 e do WriteSome
+AUTOSTART = os.path.expanduser(f'~/.config/autostart/{APP_ID}.desktop')
 LEITURAS = {'padrao': ('Padrão', None, None), 'sepia': ('Sépia', '#f4ecd8', '#433422'),
             'noite': ('Noite', '#16181d', '#c9ccd3')}   # (nome, fundo, texto); padrão segue o tema do app
 FONTES = {'serifa': ('Serifa', '"Noto Serif", "DejaVu Serif", Georgia, serif'),
@@ -88,6 +109,11 @@ CSS = b"""
 .galeria { background: black; }
 .galeria-legenda { color: white; background: alpha(black, 0.6); padding: 8px 14px; border-radius: 8px; }
 .barra-busca-web { padding: 6px 10px; }
+.amostra { min-width: 28px; min-height: 28px; border-radius: 999px; box-shadow: inset 0 0 0 1px alpha(currentColor, 0.3); }
+button.escolha { padding: 4px; border-radius: 999px; background: none; box-shadow: none; }
+button.escolha:checked .amostra { box-shadow: 0 0 0 2px @popover_bg_color, 0 0 0 4px @accent_color; }
+button.escolha label { font-size: 10px; opacity: 0.75; }
+.aparencia .titulo-aparencia { font-weight: 700; font-size: 13px; opacity: 0.7; margin-top: 4px; }
 """
 
 
@@ -557,7 +583,8 @@ class Janela(Adw.ApplicationWindow):
 
         self.provedor_destaque = Gtk.CssProvider()
         self.provedor_leitura = Gtk.CssProvider()
-        for p in (self.provedor_destaque, self.provedor_leitura):
+        self.provedor_tema = Gtk.CssProvider()   # temas Grafite, Meia-noite e Papel, e as bolinhas da Aparência
+        for p in (self.provedor_tema, self.provedor_destaque, self.provedor_leitura):
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), p,
                                                       Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         self.montar()
@@ -585,14 +612,8 @@ class Janela(Adw.ApplicationWindow):
         cab = Adw.HeaderBar(show_end_title_buttons=False, title_widget=com_icone(Adw.WindowTitle(title='NONews')))
         menu = Gio.Menu()
         aparencia = Gio.Menu()
-        tema = Gio.Menu()
-        for chave, (nome, _) in TEMAS.items():
-            tema.append(nome, f'win.tema::{chave}')
-        aparencia.append_submenu('Tema', tema)
-        destaque = Gio.Menu()
-        for chave, (nome, _) in DESTAQUES.items():
-            destaque.append(nome, f'win.destaque::{chave}')
-        aparencia.append_submenu('Cor de destaque', destaque)
+        aparencia.append('Aparência…', 'win.aparencia')
+        aparencia.append('Iniciar com o sistema', 'win.iniciar')
         menu.append_section(None, aparencia)
         geral = Gio.Menu()
         geral.append('Preferências', 'win.preferencias')
@@ -600,6 +621,9 @@ class Janela(Adw.ApplicationWindow):
         geral.append('Sobre o NONews', 'win.sobre')
         menu.append_section(None, geral)
         cab.pack_end(Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=menu, tooltip_text='Menu'))
+        self.btn_aparencia = Gtk.MenuButton(icon_name='color-select-symbolic', tooltip_text='Aparência (Ctrl+Shift+A)',
+                                            popover=self.popover_aparencia())
+        cab.pack_end(self.btn_aparencia)
         cab.pack_start(Gtk.Button(icon_name='list-add-symbolic', action_name='win.novo-topico',
                                   tooltip_text='Novo tópico'))
         lateral.append(cab)
@@ -787,6 +811,10 @@ class Janela(Adw.ApplicationWindow):
         acao('limpar-historico', self.limpar_historico)
         acao('abrir-pasta', lambda: Gtk.show_uri(self, GLib.filename_to_uri(pasta_exportar()), Gdk.CURRENT_TIME))
         acao('sair', lambda: self.get_application().quit(), ('<Control>q',))
+        acao('aparencia', lambda: self.btn_aparencia.popup(), ('<Control><Shift>a',))
+        iniciar = Gio.SimpleAction.new_stateful('iniciar', None, GLib.Variant('b', os.path.exists(AUTOSTART)))
+        iniciar.connect('activate', self.ao_iniciar)
+        self.add_action(iniciar)
         nao_lidas = Gio.SimpleAction.new_stateful('nao-lidas', None, GLib.Variant('b', False))
         nao_lidas.connect('activate', self.ao_nao_lidas)
         self.add_action(nao_lidas)
@@ -819,7 +847,45 @@ class Janela(Adw.ApplicationWindow):
         self.provedor_destaque.load_from_data(
             f'@define-color accent_color {cor}; @define-color accent_bg_color {cor}; '
             f'@define-color accent_fg_color #ffffff;'.encode())
+        self.provedor_tema.load_from_data((css_amostras() + TEMAS_CSS.get(self.cfg['tema'], '')).encode())
         self.estilo.set_color_scheme(TEMAS.get(self.cfg['tema'], TEMAS['sistema'])[1])
+
+    def popover_aparencia(self):
+        """Tema e cor de destaque em bolinhas clicáveis (como no Sense8)."""
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=10,
+                        margin_start=10, margin_end=10)
+        caixa.add_css_class('aparencia')
+
+        def grade(titulo, opcoes, acao, colunas):
+            caixa.append(Gtk.Label(label=titulo, xalign=0, css_classes=['titulo-aparencia']))
+            g = Gtk.Grid(column_spacing=2, row_spacing=2, column_homogeneous=True)
+            for i, (chave, (nome, _)) in enumerate(opcoes.items()):
+                bolinha = Gtk.Box(halign=Gtk.Align.CENTER)
+                bolinha.add_css_class('amostra')
+                bolinha.add_css_class(f'amostra-{"tema" if acao == "tema" else "cor"}-{chave}')
+                dentro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                dentro.append(bolinha)
+                dentro.append(Gtk.Label(label='Sistema' if chave == 'sistema' else nome,
+                                        ellipsize=Pango.EllipsizeMode.END, max_width_chars=9))
+                b = Gtk.ToggleButton(child=dentro, tooltip_text=nome, action_name=f'win.{acao}',
+                                     action_target=GLib.Variant('s', chave))
+                b.add_css_class('escolha')
+                g.attach(b, i % colunas, i // colunas, 1, 1)
+            caixa.append(g)
+
+        grade('Tema', TEMAS, 'tema', 3)
+        grade('Cor de destaque', DESTAQUES, 'destaque', 4)
+        return Gtk.Popover(child=caixa)
+
+    def ao_iniciar(self, acao, _valor):
+        ligar = not acao.get_state().get_boolean()
+        try:
+            iniciar_com_sistema(ligar)
+        except OSError as e:
+            self.avisar(f'Não foi possível mudar o início com o sistema: {e.strerror}')
+            return
+        acao.set_state(GLib.Variant('b', ligar))
+        self.avisar('Abre junto com o sistema' if ligar else 'Não abre mais com o sistema')
 
     def aplicar_leitura(self):
         _, fundo, texto = LEITURAS.get(self.cfg['leitura'], LEITURAS['padrao'])
@@ -1512,6 +1578,24 @@ def pasta_exportar():
     return os.path.join(documentos, 'NONews')
 
 
+def css_amostras():
+    """Bolinhas do popover de Aparência, uma classe por tema e por cor."""
+    linhas = [f'.amostra-tema-{k} {{ background: {v}; }}' for k, v in AMOSTRAS_TEMA.items()]
+    linhas += [f'.amostra-cor-{k} {{ background: {v}; }}' for k, (_, v) in DESTAQUES.items()]
+    return '\n'.join(linhas)
+
+
+def iniciar_com_sistema(ligar, arquivo=AUTOSTART):
+    if ligar:
+        os.makedirs(os.path.dirname(arquivo), exist_ok=True)
+        with open(arquivo, 'w') as f:
+            f.write(f'[Desktop Entry]\nType=Application\nName=NONews\n'
+                    f'Exec=python3 {os.path.abspath(__file__)}\n'
+                    f'Icon={APP_ID}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n')
+    elif os.path.exists(arquivo):
+        os.remove(arquivo)
+
+
 def janela_atalhos():
     grupos = [('Notícias', [('j', 'Próxima'), ('k', 'Anterior'), ('s', 'Salvar ou tirar dos salvos'),
                             ('m', 'Marcar como lida ou não lida'), ('o', 'Ver a página original'),
@@ -1522,6 +1606,7 @@ def janela_atalhos():
                            ('F11', 'Modo foco')]),
               ('Geral', [('F5', 'Atualizar'), ('&lt;Control&gt;f', 'Buscar'), ('F9', 'Mostrar os tópicos'),
                          ('&lt;Control&gt;n', 'Novo tópico'), ('&lt;Control&gt;comma', 'Preferências'),
+                         ('&lt;Control&gt;&lt;Shift&gt;a', 'Aparência'),
                          ('Escape', 'Voltar'), ('&lt;Control&gt;q', 'Sair')])]
     xml = ['<interface><object class="GtkShortcutsWindow" id="atalhos"><property name="modal">1</property>'
            '<child><object class="GtkShortcutsSection"><property name="section-name">nonews</property>']
