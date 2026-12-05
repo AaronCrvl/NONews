@@ -1881,7 +1881,7 @@ class Preferencias(Adw.PreferencesWindow):
 
 class App(Adw.Application):
     def __init__(self):
-        super().__init__(application_id=APP_ID)
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         acao = Gio.SimpleAction.new('abrir-noticia', GLib.VariantType('s'))
         acao.connect('activate', lambda _a, v: self.get_active_window() and
                      self.get_active_window().abrir_por_id(v.get_string()))
@@ -1898,6 +1898,14 @@ class App(Adw.Application):
             for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, janela.salvar_e_sair)
         janela.present()
+
+    def do_command_line(self, linha):
+        """nonews.py --abrir <id>: abre direto a notícia (é o que a extensão da barra do GNOME chama)."""
+        args = linha.get_arguments()[1:]
+        self.activate()
+        if len(args) >= 2 and args[0] == '--abrir':
+            self.get_active_window().abrir_por_id(args[1])
+        return 0
 
 
 if __name__ == '__main__':

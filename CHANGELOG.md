@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2 (05/12/2026)
+
+- `nonews.py --abrir <id>` abre direto uma notícia (com o app aberto ou fechado).
+- `nucleo.py --atualizar [tópico]` baixa um tópico e grava o cache sem abrir janela.
+- Os dois servem a extensão Astro Agenda, que mostra os destaques no painel do relógio do GNOME.
+
 ## 1.1 (04/12/2026)
 
 - Temas Grafite, Meia-noite e Papel, iguais aos do Sense8 e do WriteSome.

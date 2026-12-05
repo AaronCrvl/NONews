@@ -225,6 +225,19 @@ class Estado(unittest.TestCase):
         self.assertEqual(c['regiao'], 'br')
         self.assertTrue(c['topicos'])
 
+    def test_atualizar_sem_janela(self):
+        antes = nucleo.buscar_topico
+        cfg = nucleo.ler_config(os.path.join(self.pasta.name, 'nao-existe.json'))
+        try:
+            nucleo.buscar_topico = lambda t, r: ([{'id': 'x', 'titulo': 'Manchete', 'fonte': 'g1'}], 0)
+            self.assertEqual(nucleo.atualizar_sem_janela('destaques', cfg, self.e), 1)
+            self.assertEqual(self.e.ler_topico('destaques')[0][0]['titulo'], 'Manchete')
+            nucleo.buscar_topico = lambda t, r: ([], 3)      # sem rede: o cache antigo fica
+            self.assertEqual(nucleo.atualizar_sem_janela('destaques', cfg, self.e), 0)
+            self.assertEqual(len(self.e.ler_topico('destaques')[0]), 1)
+        finally:
+            nucleo.buscar_topico = antes
+
 
 if __name__ == '__main__':
     unittest.main()

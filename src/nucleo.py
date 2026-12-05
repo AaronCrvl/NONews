@@ -1033,3 +1033,22 @@ def grupo_de(t, agora=None):
     if (hoje - dia).days < 7:
         return 'Esta semana'
     return 'Mais antigas'
+
+
+def atualizar_sem_janela(chave='destaques', config=None, estado=None):
+    """Baixa um tópico e grava no cache, sem abrir a janela (a extensão da barra do GNOME usa isso).
+    Se a rede falhar, o cache antigo fica como estava. Devolve quantas notícias gravou."""
+    cfg = config or ler_config()
+    topico = next((t for t in cfg['topicos'] if t['id'] == chave), None)
+    if not topico or not (topico['termos'] or topico['feeds']):
+        return 0
+    itens, _ = buscar_topico(topico, cfg['regiao'])
+    if itens:
+        (estado or Estado()).gravar_topico(chave, itens)
+    return len(itens)
+
+
+if __name__ == '__main__':
+    import sys
+    if len(sys.argv) >= 2 and sys.argv[1] == '--atualizar':
+        print(atualizar_sem_janela(sys.argv[2] if len(sys.argv) > 2 else 'destaques'))
